@@ -1,0 +1,45 @@
+# Pi disk images, files pulled off the robot, raw photos: never in a public repo
+*.img
+*.img.gz
+*.img.xz
+backups/
+photos/raw/
+
+# env — never commit secrets (WiFi passwords, keys, tokens)
+.env*
+!.env.example
+*.pem
+id_*
+wpa_supplicant*.conf
+*.nmconnection
+
+# misc
+.DS_Store
+*.log
+
+# dom runtime data — delegation usage log + agent_tools backups (read by dom usage).
+# BOSS.md + VERSION are tracked on purpose: every agent landing in this repo
+# must be able to read who the boss is from a cold start. prompts/ is tracked
+# too (bot-local prompts, same reasoning) — git needs BOTH the dir rule and
+# the dir/* rule to re-include inside an already-excluded .dom/*.
+.dom/*
+!.dom/BOSS.md
+!.dom/VERSION
+!.dom/prompts
+!.dom/prompts/*
+
+# The org-private bot roster is @dom-orchestrator-only and is never
+# installed here. Ignored so a stray copy can never be committed.
+.github/dom-bots.json
+
+# Python bytecode (dom ships .py)
+__pycache__/
+*.pyc
+.venv/
+
+# superpowers plan workspace (scratch)
+.superpowers/
+
+# browser-tool output dirs — must never land at the workspace root
+.playwright-mcp/
+.cache/

@@ -1,0 +1,26 @@
+{
+  "mcpServers": {
+    "dom-agent": {
+      "command": "python3",
+      "args": ["-c", "import sys; sys.path.insert(0, '.github/mcp'); from tools.agent_tools import delegate_task; print('dom agent ready')"],
+      "cwd": "YOUR_PROJECT_ROOT"
+    },
+    "fetch": {
+      "command": "uvx",
+      "args": ["mcp-server-fetch"]
+    },
+    "filesystem": {
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-filesystem", "YOUR_PROJECT_ROOT"]
+    },
+    "playwright": {
+      "command": "npx",
+      "args": [
+        "-y", "@playwright/mcp",
+        "--viewport-size", "1280x800",
+        "--headless",
+        "--output-dir", "YOUR_PROJECT_ROOT/.cache/playwright-mcp"
+      ]
+    }
+  }
+}
