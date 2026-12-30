@@ -93,6 +93,12 @@ def _ts(days_ago: float) -> str:
     )
 
 
+def _cc_slug(path: Path) -> str:
+    """Claude Code's own rule, written out independently of the tool: every
+    character that is not an ASCII letter or digit becomes '-'."""
+    return "".join(c if (c.isascii() and c.isalnum()) else "-" for c in str(path))
+
+
 def _mkhost(td: Path, repo_name: str = "dom"):
     """Build a fake host: a workspace with a repo, and a transcript root whose
     directory names use Claude Code's path-slug convention."""
@@ -101,7 +107,7 @@ def _mkhost(td: Path, repo_name: str = "dom"):
     (repo / "bin").mkdir(parents=True)
     root = td / "projects"
     root.mkdir()
-    slug = str(repo).replace("/", "-")
+    slug = _cc_slug(repo)
     proj = root / slug
     proj.mkdir()
     return workspace, repo, root, proj
@@ -248,7 +254,7 @@ def check_per_project_cost() -> list[str]:
     with tempfile.TemporaryDirectory() as td:
         ws, repo, root, proj = _mkhost(Path(td))
         # A sibling project that used only the cheap model.
-        sib = root / str(ws / "cheapbot").replace("/", "-")
+        sib = root / _cc_slug(ws / "cheapbot")
         sib.mkdir()
         (proj / "s1.jsonl").write_text(
             _line("m1", "claude-opus-5", OPUS_CALL, _ts(1)) + "\n", encoding="utf-8"
@@ -290,7 +296,7 @@ def check_scope_self_cannot_see_siblings() -> list[str]:
     issues = []
     with tempfile.TemporaryDirectory() as td:
         ws, repo, root, proj = _mkhost(Path(td))
-        sib = root / str(ws / "secretbot").replace("/", "-")
+        sib = root / _cc_slug(ws / "secretbot")
         sib.mkdir()
         (proj / "s1.jsonl").write_text(
             _line("m1", "claude-opus-5", OPUS_CALL, _ts(1)) + "\n", encoding="utf-8"
@@ -403,6 +409,56 @@ def check_since_window() -> list[str]:
     return issues
 
 
+def check_slug_replaces_every_non_alphanumeric() -> list[str]:
+    """Repo paths with '.' or '_' must still find their transcripts.
+
+    Claude Code names a project's transcript directory by replacing EVERY
+    character that is not a letter or digit with '-' (/home/a.b/my_repo →
+    -home-a-b-my-repo), not only '/'. A tool that replaces just '/' looks in a
+    directory that never exists and reports $0 — a plausible number, not a
+    crash. Same rule for --scope all, where the workspace prefix is stripped to
+    get the bot name. (Public issue #1.)
+    """
+    issues = []
+    with tempfile.TemporaryDirectory() as td:
+        workspace = Path(td) / "work.space"
+        repo = workspace / "my_repo.v2"
+        (repo / "bin").mkdir(parents=True)
+        root = Path(td) / "projects"
+        root.mkdir()
+        proj = root / _cc_slug(repo)
+        proj.mkdir()
+        sib = root / _cc_slug(workspace / "cheap_bot")
+        sib.mkdir()
+        (proj / "s1.jsonl").write_text(
+            _line("m1", "claude-opus-5", OPUS_CALL, _ts(1)) + "\n", encoding="utf-8"
+        )
+        (sib / "s1.jsonl").write_text(
+            _line("m2", "claude-haiku-4-5", HAIKU_CALL, _ts(1)) + "\n", encoding="utf-8"
+        )
+
+        out = _run(root, repo, "--no-cache")
+        if out["totals"]["calls"] != 1 or not _approx(out["est_cost_usd_list"], OPUS_CALL_COST):
+            issues.append(
+                f"--scope self found {out['totals']['calls']} call(s) / "
+                f"${out['est_cost_usd_list']} for a repo path with '.' and '_' "
+                f"(want 1 call, ${OPUS_CALL_COST:.2f}) — the transcript dir is "
+                f"{proj.name!r}"
+            )
+
+        out = _run(root, repo, "--scope", "all", "--no-cache")
+        costs = out["cost_by_project"]
+        want = {_cc_slug(Path("my_repo.v2")): OPUS_CALL_COST,
+                _cc_slug(Path("cheap_bot")): HAIKU_CALL_COST}
+        for label, cost in want.items():
+            if not _approx(costs.get(label, -1), cost):
+                issues.append(
+                    f"--scope all: project {label!r} priced at ${costs.get(label)}, "
+                    f"want ${cost:.2f} — labels seen: {sorted(costs)}"
+                )
+    return issues
+
+
 def check_missing_root_is_skip_safe() -> list[str]:
     """No transcripts on this host is not a failure — CI has none."""
     issues = []
@@ -428,6 +484,7 @@ CHECKS = [
     check_cache_agrees_with_full_rescan,
     check_partial_line_is_not_counted_twice,
     check_since_window,
+    check_slug_replaces_every_non_alphanumeric,
     check_missing_root_is_skip_safe,
 ]
 

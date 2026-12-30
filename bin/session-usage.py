@@ -51,6 +51,7 @@ rule — not .github/commands/ (sourced tools) or .github/scripts/ (CI).
 import argparse
 import json
 import os
+import re
 import sys
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
@@ -136,8 +137,10 @@ def _repo_root() -> Path:
 
 def _slug_for(repo: Path) -> str:
     """Claude Code's transcript directory name for a project path: the absolute
-    path with every '/' replaced by '-' (so /home/x/dom → -home-x-dom)."""
-    return str(repo).replace("/", "-")
+    path with every character that is not an ASCII letter or digit replaced by
+    '-' (so /home/x/dom → -home-x-dom and /home/x.y/my_bot → -home-x-y-my-bot).
+    Replacing only '/' misses every path with '.', '_' or a space (issue #1)."""
+    return re.sub(r"[^A-Za-z0-9]", "-", str(repo))
 
 
 def _project_label(dirname: str, workspace_prefix: str) -> str:
