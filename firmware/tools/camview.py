@@ -289,7 +289,7 @@ button{font-size:20px;padding:10px 22px;margin:4px 8px;border-radius:8px;border:
 #st{margin:4px} #recent{font-size:13px;color:#999}
 </style></head><body>
 <div>borgE camera (live; files are saved on this laptop)</div>
-<img src="/stream">
+<img id="v" src="/frame.jpg">
 <button id="snap">Take picture</button><button id="rec">Start recording</button><button id="cam">Stop camera</button>
 <div id="st"></div><div id="recent"></div>
 <script>
@@ -304,10 +304,14 @@ rb.onclick=async()=>{const s=await (await fetch('/status')).json();
 async function refresh(){const s=await (await fetch('/status')).json();
   rb.textContent=s.recording?('Stop recording ('+s.seconds+' s)'):'Start recording';
   rb.className=s.recording?'on':''; rc.textContent='Recent: '+s.recent.join('  ');
-  if(s.camera==='on'&&!camOn) location.reload();
   camOn=s.camera==='on'; cb.textContent=camOn?'Stop camera':'Start camera';
+  const v=document.getElementById('v'); v.style.opacity=camOn?1:0.15;
   if(!camOn) st.textContent=s.off_reason==='cover closed'?'Camera off: cover closed. It comes back on when you open the cover.':'Camera off. Press Start camera.';}
 setInterval(refresh,1000); refresh();
+// a fresh picture 5 times a second (a long /stream hangs in the browser when the camera turns off)
+const v=document.getElementById('v'); let busy=false;
+setInterval(()=>{ if(busy||!camOn) return; busy=true; const n=new Image();
+  n.onload=()=>{v.src=n.src;busy=false;}; n.onerror=()=>{busy=false;}; n.src='/frame.jpg?t='+Date.now(); },200);
 </script></body></html>"""
 
 
@@ -339,7 +343,7 @@ def make_handler(cam):
                 return self.send_body(PAGE, "text/html; charset=utf-8")
             if self.path == "/status":
                 return self.send_json(cam.status())
-            if self.path == "/frame.jpg":
+            if self.path.split("?")[0] == "/frame.jpg":
                 jpg = cam.latest()
                 if not jpg:
                     return self.send_json({"error": "no frame yet"}, 503)

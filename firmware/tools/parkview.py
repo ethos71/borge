@@ -16,20 +16,29 @@ import cv2, numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import parkvision as detect  # noqa: E402
 import livestate  # noqa: E402
-SRC = os.environ.get("BORGE_CAMERA_URL", "http://127.0.0.1:8765").rstrip("/") + "/stream"
+CAM = os.environ.get("BORGE_CAMERA_URL", "http://127.0.0.1:8765").rstrip("/")
 PORT = int(os.environ.get("BORGE_PARKVIEW_PORT", "8766"))
 if len(sys.argv) < 5: raise SystemExit(__doc__)
 state = {"jpg": None, "note": "watching", "seed": tuple(int(v) for v in sys.argv[1:5])}
 lock = threading.Lock()
 
 def frames():
-    r = urllib.request.urlopen(SRC, timeout=10); buf = b""
+    """Fresh pictures from the camera page, one GET /frame.jpg each (a long MJPEG stream hung
+    for good when the camera page turned the camera off for the lens cover). None = no picture
+    (camera off or page down)."""
     while True:
-        buf += r.read(32768)
-        s = buf.find(b"\xff\xd8"); e = buf.find(b"\xff\xd9", s + 2)
-        while s >= 0 and e >= 0:
-            yield buf[s:e + 2]; buf = buf[e + 2:]
-            s = buf.find(b"\xff\xd8"); e = buf.find(b"\xff\xd9", s + 2)
+        try:
+            with urllib.request.urlopen(CAM + "/frame.jpg", timeout=3) as r:
+                yield r.read()
+        except Exception:          # noqa: BLE001 - 503 while the camera is off, or page down
+            yield None
+            time.sleep(1)
+
+def off_picture(note):
+    img = np.full((480, 640, 3), 30, np.uint8)
+    cv2.putText(img, "camera off", (210, 220), cv2.FONT_HERSHEY_SIMPLEX, 1.2, (0, 200, 255), 2, cv2.LINE_AA)
+    cv2.putText(img, "(lens cover closed, or camera page not running)", (95, 260), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (200, 200, 200), 1, cv2.LINE_AA)
+    return img
 
 def worker():
     tr = None; last = 0
@@ -37,10 +46,17 @@ def worker():
         try:
             for jpg in frames():
                 now = time.time()
-                if now - last < 0.1: continue
-                last = now
-                img = cv2.imdecode(np.frombuffer(jpg, np.uint8), cv2.IMREAD_COLOR)
-                if img is None: continue
+                if now - last < 0.1: time.sleep(0.1 - (now - last))
+                last = time.time()
+                img = cv2.imdecode(np.frombuffer(jpg, np.uint8), cv2.IMREAD_COLOR) if jpg else None
+                if img is None:
+                    lp = livestate.path()
+                    try: live = json.loads(lp.read_text()) if lp else None
+                    except (OSError, ValueError): live = None
+                    out = detect.draw_live(off_picture(""), None, live)
+                    ok, enc = cv2.imencode(".jpg", out, [cv2.IMWRITE_JPEG_QUALITY, 80])
+                    with lock: state["jpg"] = enc.tobytes(); state["t"] = time.time()
+                    continue
                 g = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
                 with lock: seed = state.pop("newseed", None); note = state["note"]
                 if tr is None or seed: tr = detect.Tracker(g, seed or state["seed"])

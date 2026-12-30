@@ -78,6 +78,8 @@ def main(argv=None):
     port = borge_link.port_from_env(a.port)
     log = lambda *x: print(*x, flush=True)   # noqa: E731
     log(ts(), "usbguard waiting for", port)
+    if borge_link.livestate:
+        borge_link.livestate.note("usbguard", "waiting for borgE on USB (not connected)")
     try:
         while True:
             wait_for_port(port)
@@ -94,6 +96,8 @@ def main(argv=None):
                 guard(link, os.path.exists, log)
             except OSError:
                 log(ts(), "unplugged")
+                if borge_link.livestate:
+                    borge_link.livestate.note("usbguard", "waiting for borgE on USB (not connected)")
             finally:
                 try:
                     os.close(fd)
