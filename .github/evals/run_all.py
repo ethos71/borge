@@ -18,6 +18,7 @@ PROJECT_ROOT = ROOT.parents[1]
 
 # (bucket, path-relative-to-ROOT, timeout-seconds)
 SUITES: list[tuple[str, str, int]] = [
+    ("tools",  "tools/test_nav_tools.py",             300),
     # Example entries — uncomment and adapt as you add evals:
     # ("ai",     "ai/test_hallucinations.py",           300),
     # ("tools",  "tools/test_my_tool.py",               120),
