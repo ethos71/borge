@@ -127,7 +127,7 @@ def draw_plan(out, ov):
 
 
 # ---------------------------------------------------------------- live sensors + code panel
-GUARD_IN, PERSON_IN, GHOST_IN, HEAD_C = 10, 12, 8, 135    # borgE OS defaults
+GUARD_IN, PERSON_IN, GHOST_IN, HEAD_C = 10, 12, 8, 135    # firmware defaults (logic.h / README)
 STATES = {0: "SEARCH", 1: "FOUND", 2: "STUCK"}
 F = cv2.FONT_HERSHEY_SIMPLEX
 
@@ -249,3 +249,99 @@ def draw_live(out, box, live, now=None):
             line("%s %s %s" % (time.strftime("%H:%M:%S", time.localtime(t)), "laptop>" if d == ">" else "borgE<", s),
                  (200, 200, 120) if d == ">" else (170, 200, 230), 0.38, 16)
     return np.hstack([out, panel])
+
+
+# ---------------------------------------------------------------- AprilTag on borgE
+# borgE carries an AprilTag (tag36h11 id 0, printed by maketag.py) flat on top, its FRONT
+# arrow (the tag's top edge) toward borgE's front. From the tag's four corners we get, from any
+# camera angle: where borgE is, which way it faces, and (from the tag's tilt and its height
+# above the floor) the floor point under it - the point parking steers to the box.
+TAG_FAMILY = cv2.aruco.DICT_APRILTAG_36h11
+TAG_ID = 0
+
+
+def camera_matrix(w, h, hfov_deg=70.0):
+    """Pinhole camera with no distortion. hfov is an estimate for a typical USB webcam (not
+    measured); the floor point mostly depends on tag size and height, not on this."""
+    f = (w / 2) / np.tan(np.radians(hfov_deg) / 2)
+    return np.array([[f, 0, w / 2], [0, f, h / 2], [0, 0, 1]], float)
+
+
+_tag_det = None
+
+
+def _detector():
+    global _tag_det
+    if _tag_det is None:
+        p = cv2.aruco.DetectorParameters()
+        p.cornerRefinementMethod = cv2.aruco.CORNER_REFINE_SUBPIX
+        _tag_det = cv2.aruco.ArucoDetector(cv2.aruco.getPredefinedDictionary(TAG_FAMILY), p)
+    return _tag_det
+
+
+def find_tag(bgr, tag_cm=5.0, height_cm=0.0, K=None, up_hint=None, floor_up=None):
+    """borgE's tag in the picture -> dict or None:
+      corners (4x2 px, tag's TL TR BR BL), c (tag centre px), size (px),
+      ground (px: floor point under the tag), h (image heading deg of borgE's front, measured
+      at floor level, same convention as autopark: atan2(dy, dx)), up (unit floor normal in
+      camera coordinates, for the next frame's up_hint), err (reprojection error px).
+    floor_up: the floor normal averaged over many frames (the camera doesn't move): used for
+    the floor point and heading instead of this one frame's tilt, which is noisy for a small tag."""
+    g = bgr if bgr.ndim == 2 else cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
+    corners, ids, _ = _detector().detectMarkers(g)
+    if ids is None or TAG_ID not in ids.ravel():
+        return None
+    q = corners[list(ids.ravel()).index(TAG_ID)].reshape(4, 2).astype(float)
+    K = camera_matrix(g.shape[1], g.shape[0]) if K is None else K
+    s = tag_cm / 2
+    obj = np.array([[-s, s, 0], [s, s, 0], [s, -s, 0], [-s, -s, 0]], float)   # IPPE_SQUARE order
+    best = None
+    try:
+        n, rvecs, tvecs, errs = cv2.solvePnPGeneric(obj, q, K, None, flags=cv2.SOLVEPNP_IPPE_SQUARE)
+    except cv2.error:
+        n = 0
+    for i in range(n):
+        R, _ = cv2.Rodrigues(rvecs[i])
+        up = R[:, 2]                                  # tag normal = floor normal, camera coords
+        if up[2] > 0:                                 # must face the camera
+            continue
+        # a small tag fits two tilts (the known planar-pose ambiguity). The floor's "up" points
+        # up the picture for any upright camera looking down at the floor (camera y is down),
+        # and stays put while the camera does: prefer the fit closest to the last one, else
+        # the one pointing up the picture
+        score = -float(np.dot(up, up_hint)) if up_hint is not None else float(up[1])
+        if best is None or score < best[0]:
+            best = (score, rvecs[i], tvecs[i], up, float(np.ravel(errs[i])[0]))
+    c = q.mean(axis=0)
+    size = float(np.mean([np.hypot(*(q[i] - q[(i + 1) % 4])) for i in range(4)]))
+    out = {"corners": q, "c": c, "size": size}
+    if best is None:                                  # no pose: heading from the corners only
+        front = (q[0] + q[1]) / 2
+        out.update(ground=c, h=float(np.degrees(np.arctan2(*(front - c)[::-1]))), up=None, err=None)
+        return out
+    _, rv, tv, up, err = best
+    R, _ = cv2.Rodrigues(rv)
+    n_ = up if floor_up is None else np.asarray(floor_up, float) / np.linalg.norm(floor_up)
+    fwd = R[:, 1] - np.dot(R[:, 1], n_) * n_                          # tag's front, along the floor
+    fwd /= np.linalg.norm(fwd)
+    g3 = tv.reshape(3) - height_cm * n_                               # floor point (camera coords)
+    im, _ = cv2.projectPoints(np.array([g3, g3 + s * fwd]), np.zeros(3), np.zeros(3), K, None)
+    im = im.reshape(-1, 2)
+    d = im[1] - im[0]
+    out.update(ground=im[0], h=float(np.degrees(np.arctan2(d[1], d[0]))), up=up, err=err)
+    return out
+
+
+def draw_tag(out, t):
+    """Tag outline, the floor point under it and an arrow to borgE's front."""
+    if not t:
+        return
+    q = t["corners"].astype(int)
+    cv2.polylines(out, [q], True, (0, 255, 0), 2)
+    cv2.line(out, tuple(q[0]), tuple(q[1]), (0, 0, 255), 3)          # front edge
+    g = tuple(int(v) for v in t["ground"])
+    cv2.line(out, tuple(int(v) for v in t["c"]), g, (0, 255, 0), 1)
+    cv2.circle(out, g, 5, (0, 255, 0), -1)
+    h = np.radians(t["h"]); e = (int(g[0] + 45 * np.cos(h)), int(g[1] + 45 * np.sin(h)))
+    cv2.arrowedLine(out, g, e, (0, 128, 255), 3, tipLength=0.3)
+    _txt(out, f"tag: borgE faces {t['h']:.0f} deg", (q[:, 0].min(), q[:, 1].min() - 8), (0, 255, 0), 0.45)

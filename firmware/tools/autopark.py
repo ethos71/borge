@@ -68,9 +68,17 @@ def wrap(a): return (a + 180) % 360 - 180
 def foot(box):
     x, y, w, h = box; return np.array([x + w / 2, y + h - 8], float)
 
+SEEN = {"h": None}             # heading from borgE's AprilTag in the last look(), or None
+
 def look(wait=0.7):
+    """borgE's floor point and tracker score; with the AprilTag also its heading (SEEN["h"])."""
     time.sleep(wait)
     st = json.loads(get("/state"))
+    SEEN["h"] = st.get("h") if st.get("src") == "tag" else None
+    if st.get("P") is not None:
+        return np.array(st["P"], float), st["score"]
+    if not st.get("box"):
+        raise RuntimeError("borgE not in view (no tag, no tracker)")
     return foot(st["box"]), st["score"]
 
 def geometry():
@@ -157,8 +165,11 @@ def main():
         P0 = P.copy(); r = rob.straight(sign, ms)
         P, score = look()
         d = P - P0; dist = float(np.hypot(*d))
-        if r == "ok" and dist > MIN_SEEN_PX and ms >= 250:
+        if SEEN["h"] is not None:
+            h = SEEN["h"]                    # the tag says which way it faces
+        elif r == "ok" and dist > MIN_SEEN_PX and ms >= 250:
             h = wrap(ang(d) + (0 if sign > 0 else 180))
+        if r == "ok" and dist > MIN_SEEN_PX and ms >= 250:
             v = 0.6 * v + 0.4 * (dist / ms)
         return r, dist
 
@@ -170,12 +181,15 @@ def main():
         r, ms = rob.turn(err, rate)
         h = wrap(h + err)                # prediction until the next straight move measures it
         P, score = look()
+        if SEEN["h"] is not None: h = SEEN["h"]
         return err, r
 
     try:
-        # 1) probe: one short straight move to learn which way the front points
-        r, dist = drive(+1, PROBE_MS)
-        if r != "ok" or h is None:
+        # 1) heading: from the AprilTag, or one short straight move to learn which way it points
+        h, dist = SEEN["h"], 0.0
+        if h is None:
+            r, dist = drive(+1, PROBE_MS)
+        if h is None:
             r, dist = drive(-1, PROBE_MS)
         if h is None: raise RuntimeError("could not measure heading (no movement seen)")
         rec(ev="probe", dist=dist); show(f"heading {h:.0f} deg")

@@ -49,6 +49,7 @@ turn on the spot.
 | `step.py` | One step: connect, check the front sensors, `mode remote`, one `drive`, `stop` (always), picture. Prints JSON. |
 | `locate.py` | Finds the robot in a picture and reports its offset in pixels from the baseline, and from a coloured tape marker. Prints JSON. |
 | `livestate.py` | Shared live file (`~/borge-camera/live.json`): every USB tool writes borgE's last readings and its commands/replies there; `parkview.py` draws them. `BORGE_LIVE=off` turns it off. |
+| `maketag.py` | Print sheet for borgE's AprilTag (tag36h11 id 0, 4/5/6 cm, with a FRONT arrow): `~/borge-camera/borge-apriltag.pdf`. Print at 100 %, stick flat on top of borgE, arrow to its front. |
 | `parkview.py` | Parking view on http://127.0.0.1:8766/: the live picture with the tape box, the tracked robot, the planner's target, line-up point, path and believed heading drawn on it (OpenCV), borgE's sensor readings on the robot (eye and floor in inches: green clear, red near, yellow = ghost range 8 in or less; track arrows; head), and a panel on the right with which part of borgE's program is in charge (worked out from its readings), what the laptop tool is doing, and the last messages. Live while `usbguard.py` holds the port: it turns telemetry on. `/state` gives the tracked box as JSON. |
 | `autopark.py` | Parks borgE in a blue tape U by itself: reads the robot's place from `parkview.py`, learns its heading from each straight move, turns and backs in, every move through `step.py`. |
 | `parkvision.py` | Tape-box finder (three strips fitted as lines) and template tracker shared by the two above. |
@@ -113,6 +114,27 @@ python3 -m unittest discover -s firmware/tools/test -v
 ```
 
 The ship gate runs them too (`.github/evals/tools/test_nav_tools.py`).
+
+## Finding borgE from any angle (AprilTag)
+
+borgE wears an AprilTag (an open-source fiducial marker from robotics research, detected with
+OpenCV's `aruco` module) flat on top. In every picture the parking view finds it anywhere and
+from any camera angle, with no starting box: the tag's corners give borgE's heading, and its
+tilt plus its height above the floor give the floor point under it, which is what parking
+steers into the box. The floor's tilt is averaged over many pictures (the camera stays put),
+which also picks the right one of the two tilts a small tag fits. When the tag is hidden for a
+moment, the old template tracker, re-aimed at every sighting, carries on. `autopark.py` takes
+the heading straight from the tag, so it no longer needs a test move to learn it.
+
+```bash
+python3 firmware/tools/maketag.py                       # print ~/borge-camera/borge-apriltag.pdf
+python3 firmware/tools/parkview.py --tag-cm 5 --tag-height-cm H   # H = tag's height above the floor
+```
+
+Tested on rendered pictures (camera 40-70 deg down, borgE turned any way, off-centre): floor
+point within 10 px from one picture and 3 px with the averaged tilt, heading within 5 deg.
+Limit: the camera has to look down at borgE; from 30 deg down the tag is seen nearly edge-on
+and isn't found. The tag must be at least about 20 px across in the picture.
 
 ## Self-parking (autopark)
 

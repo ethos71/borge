@@ -119,3 +119,75 @@ class Live(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def render_tag(K, rvec, tvec, tag_cm, W=640, H=480, bg=150):
+    """Picture of the tag lying flat at pose (rvec, tvec), like on top of borgE."""
+    d = cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_APRILTAG_36h11)
+    m = cv2.aruco.generateImageMarker(d, 0, 400, borderBits=1)
+    m = cv2.copyMakeBorder(m, 100, 100, 100, 100, cv2.BORDER_CONSTANT, value=255)   # white margin
+    s = tag_cm / 2 * 600 / 400                                          # margin included
+    obj = np.array([[-s, s, 0], [s, s, 0], [s, -s, 0], [-s, -s, 0]], float)
+    im, _ = cv2.projectPoints(obj, rvec, tvec, K, None)
+    M = cv2.getPerspectiveTransform(np.float32([[0, 0], [600, 0], [600, 600], [0, 600]]), np.float32(im.reshape(4, 2)))
+    img = cv2.warpPerspective(m, M, (W, H), borderValue=bg)
+    ok, enc = cv2.imencode(".jpg", cv2.GaussianBlur(img, (3, 3), 0), [cv2.IMWRITE_JPEG_QUALITY, 80])
+    return cv2.cvtColor(cv2.imdecode(enc, 0), cv2.COLOR_GRAY2BGR)
+
+
+@unittest.skipIf(cv2 is None, "needs opencv-python-headless")
+class AprilTag(unittest.TestCase):
+    """Tag on top of borgE seen from different camera heights and robot headings."""
+    def pose(self, cam_tilt_deg, yaw_deg, x_cm, dist_cm, height_cm):
+        # camera looks down at cam_tilt_deg; floor z=0; tag on borgE at (x, dist) facing yaw
+        t = np.radians(cam_tilt_deg)
+        Rcw = np.array([[1, 0, 0], [0, -np.sin(t), -np.cos(t)], [0, np.cos(t), -np.sin(t)]])   # world->cam
+        cam_pos = np.array([0.0, 0.0, dist_cm * np.tan(t)])            # above the floor
+        y = np.radians(yaw_deg)
+        Rwt = np.array([[np.cos(y), -np.sin(y), 0], [np.sin(y), np.cos(y), 0], [0, 0, 1]])   # tag->world
+        tag_world = np.array([x_cm, dist_cm, height_cm])
+        R = Rcw @ Rwt; tvec = Rcw @ (tag_world - cam_pos)
+        rvec, _ = cv2.Rodrigues(R)
+        def proj(pw):
+            p, _ = cv2.projectPoints(np.array([pw], float), np.zeros(3), np.zeros(3), self.K, None)
+            return p.reshape(2)
+        pc = lambda pw: Rcw @ (np.array(pw) - cam_pos)   # noqa: E731
+        g = proj(pc([x_cm, dist_cm, 0])); f = proj(pc([x_cm + 10 * -np.sin(y), dist_cm + 10 * np.cos(y), 0]))
+        true_h = np.degrees(np.arctan2(*(f - g)[::-1]))
+        return rvec, tvec, g, true_h
+
+    def setUp(self):
+        self.K = parkvision.camera_matrix(640, 480)
+
+    def test_position_and_heading_from_many_views(self):
+        worst_p = worst_h = 0
+        for tilt in (40, 55, 70):         # camera looking down 40-70 deg
+            for yaw in (0, 70, 135, 200, 290):
+                for x in (-12, 0, 10):
+                    rvec, tvec, g, th = self.pose(tilt, yaw, x, 45, 14)
+                    img = render_tag(self.K, rvec, tvec, 5.0)
+                    t = parkvision.find_tag(img, 5.0, 14, self.K)
+                    self.assertIsNotNone(t, (tilt, yaw, x))
+                    worst_p = max(worst_p, float(np.hypot(*(t["ground"] - g))))
+                    worst_h = max(worst_h, abs((t["h"] - th + 180) % 360 - 180))
+        self.assertLess(worst_p, 10.0)     # px, from one picture
+        self.assertLess(worst_h, 5.0)      # deg
+
+    def test_averaged_floor_tilt_is_better(self):
+        # the parking view averages the floor normal over many pictures (fixed camera)
+        worst = 0
+        for yaw in (0, 70, 135, 200, 290):
+            for x in (-12, 0, 10):
+                rvec, tvec, g, th = self.pose(70, yaw, x, 45, 14)
+                t = np.radians(70); true_up = np.array([0, -np.cos(t), -np.sin(t)])   # floor up, camera coords
+                f = parkvision.find_tag(render_tag(self.K, rvec, tvec, 5.0), 5.0, 14, self.K, floor_up=true_up)
+                worst = max(worst, float(np.hypot(*(f["ground"] - g))))
+        self.assertLess(worst, 3.0)
+
+    def test_too_flat_a_view_is_not_found(self):
+        # camera only 30 deg down and the tag 14 cm up: seen nearly edge-on (50 x 12 px)
+        rvec, tvec, g, th = self.pose(30, 0, 0, 45, 14)
+        self.assertIsNone(parkvision.find_tag(render_tag(self.K, rvec, tvec, 5.0), 5.0, 14, self.K))
+
+    def test_no_tag(self):
+        self.assertIsNone(parkvision.find_tag(np.full((480, 640, 3), 128, np.uint8)))
