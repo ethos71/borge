@@ -30,6 +30,8 @@ SV = "http://127.0.0.1:" + os.environ.get("BORGE_PARKVIEW_PORT", "8766")
 CAMDIR = Path(os.environ.get("BORGE_CAMERA_DIR", Path.home() / "borge-camera"))
 LOG = str(CAMDIR / "autopark-log.jsonl")
 NAV_STATE = str(CAMDIR / "autopark-session.json")
+BORGE_PIC = CAMDIR / "autopark-borge.png"  # borgE as it looked at the end of the last good park
+FIND_MIN = 0.7                # whole-picture match needed to re-aim the tracker (after play: 0.81-0.88)
 BOX_FILE = CAMDIR / "autopark-box.json"   # the last box seen, for when borgE covers the tape
 
 FULL = 255                    # firmware caps to maxspeed 160
@@ -80,6 +82,33 @@ def refresh_tracker(settle=0.6):
     if st.get("box") and st.get("score", 0) > 0.45:
         post("/seed", " ".join(str(int(v)) for v in st["box"]).encode())
     return float(st.get("score") or 0.0)
+
+def raw_gray():
+    return cv2.imdecode(np.frombuffer(get("/raw.jpg"), np.uint8), cv2.IMREAD_GRAYSCALE)
+
+def save_borge_pic():
+    """After a good park: keep borgE's picture (the tracker's box) for find_borge() next time."""
+    try:
+        st = json.loads(get("/state")); x, y, w, h = st["box"]
+        cv2.imwrite(str(BORGE_PIC), raw_gray()[y:y + h, x:x + w])
+    except Exception: pass
+
+def find_borge():
+    """Search the whole picture for borgE's last parked look (play runs move it out of the tracker's
+    small search window). Re-aims the tracker and returns the match score, or 0.0."""
+    tpl = cv2.imread(str(BORGE_PIC), cv2.IMREAD_GRAYSCALE)
+    if tpl is None: return 0.0
+    g = raw_gray(); best = (0.0, None, 1.0)
+    for sc in (0.85, 0.92, 1.0, 1.08, 1.15):
+        t = cv2.resize(tpl, None, fx=sc, fy=sc)
+        if t.shape[0] >= g.shape[0] or t.shape[1] >= g.shape[1]: continue
+        _, v, _, loc = cv2.minMaxLoc(cv2.matchTemplate(g, t, cv2.TM_CCOEFF_NORMED))
+        if v > best[0]: best = (v, loc, sc)
+    v, loc, sc = best
+    if v >= FIND_MIN:
+        h, w = int(tpl.shape[0] * sc), int(tpl.shape[1] * sc)
+        post("/seed", f"{loc[0]} {loc[1]} {w} {h}".encode()); time.sleep(1.0)
+    return float(v)
 
 SEEN = {"h": None}             # heading from borgE's AprilTag in the last look(), or None
 
@@ -175,7 +204,10 @@ def main():
     h = None                              # believed image heading of the front
     phase = "approach"
     retries = 0
+    found = find_borge()
+    if found: note(f"found borgE by its last parked look (match {found:.2f})"); print(f"whole-picture match {found:.2f}", flush=True)
     P, score = look(0)
+    if score < 0.5: raise SystemExit(f"can't see borgE (tracker {score:.2f}, whole-picture match {found:.2f})")
     log = open(LOG, "a")
     def rec(**kw):
         kw.update(t=time.strftime("%H:%M:%S"), P=[round(float(x), 1) for x in P], h=h, phase=phase,
@@ -290,6 +322,7 @@ def main():
         P, score = look()
         err = float(np.hypot(*(P - T))); lat = float((T - P) @ perp)
         ok = err <= PARKED_PX
+        if ok and not a.dry: save_borge_pic()
         msg = (f"{'parked' if ok else 'NOT parked'}: {err:.0f}px from target ({lat:+.0f}px to the side), "
                f"{rob.moves} moves, {rob.used} ms driving")
         rec(ev="done", err=err, lat=lat, ok=ok); show(msg); note(msg); print(msg, flush=True)
