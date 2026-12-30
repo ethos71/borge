@@ -8,7 +8,7 @@ def find_tape(bgr):
     hsv = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV)
     m = cv2.inRange(hsv, (100, 150, 110), (125, 255, 255))
     m[: bgr.shape[0] // 2] = 0                     # floor only (lower half); skips blue things on shelves
-    if cv2.countNonZero(m) < 1500:
+    if cv2.countNonZero(m) < 2500:   # good strict pictures had 3000+; 13:30-14:00 light gave 600-1600
         # Bright afternoon light washes the tape out (measured 2026-12-30 13:30: tape S ~138,
         # V ~227; the blue rug S ~91, V ~105). Only used when the strict rule finds almost nothing,
         # because in the evening the rug's edge passes this looser rule.

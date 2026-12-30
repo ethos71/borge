@@ -30,6 +30,7 @@ SV = "http://127.0.0.1:" + os.environ.get("BORGE_PARKVIEW_PORT", "8766")
 CAMDIR = Path(os.environ.get("BORGE_CAMERA_DIR", Path.home() / "borge-camera"))
 LOG = str(CAMDIR / "autopark-log.jsonl")
 NAV_STATE = str(CAMDIR / "autopark-session.json")
+BOX_FILE = CAMDIR / "autopark-box.json"   # the last box seen, for when borgE covers the tape
 
 FULL = 255                    # firmware caps to maxspeed 160
 STRAIGHT_MAX = 1000           # ms per straight command
@@ -93,12 +94,26 @@ def look(wait=0.7):
         raise RuntimeError("borgE not in view (no tag, no tracker)")
     return foot(st["box"]), st["score"]
 
-def geometry():
-    img = cv2.imdecode(np.frombuffer(get("/raw.jpg"), np.uint8), cv2.IMREAD_COLOR)
-    _, m = detect.find_tape(img)
-    g = detect.box_geometry(m)
-    if g is None: raise SystemExit("no tape box found")
-    return g
+def geometry(tries=5):
+    """The box from a fresh picture; a few pictures are tried, as one can miss the tape in changing light."""
+    for i in range(tries):
+        img = cv2.imdecode(np.frombuffer(get("/raw.jpg"), np.uint8), cv2.IMREAD_COLOR)
+        _, m = detect.find_tape(img)
+        g = detect.box_geometry(m)
+        if g is not None:
+            try: BOX_FILE.write_text(json.dumps({"t": time.time(), "g": [g[0].tolist(), g[1].tolist(), float(g[2]), float(g[3])]}))
+            except OSError: pass
+            return g
+        time.sleep(0.5)
+    # borgE (or someone) can cover the tape: use the box seen last, if it was seen in the last 2 hours
+    # (the camera may have been moved since then; a long gap means look again)
+    try:
+        d = json.loads(BOX_FILE.read_text())
+        if time.time() - d["t"] < 2 * 3600:
+            c, ax, hl, hw = d["g"]; note("box hidden: using the box seen at " + time.strftime("%H:%M", time.localtime(d["t"])))
+            return np.array(c), np.array(ax), hl, hw
+    except (OSError, ValueError, KeyError): pass
+    raise SystemExit("no tape box found")
 
 
 class Robot:
@@ -259,7 +274,9 @@ def main():
                 turned, r = turn_to(want, tol)
                 if r == "blocked":
                     show("turn blocked: forward a bit"); drive(+1, 400); continue
-                ms = min(700, max(150, along / v))
+                # last stretch: aim short (0.8x) and cap the move. On fresh batteries a 700 ms move went
+                # 73 px when the one before went 19 px, and drove through the box (2026-12-30 14:05)
+                ms = min(700, max(150, along / v)) if along >= 55 else min(350, max(150, 0.8 * along / v))
                 r, moved = drive(-1, ms)
                 if abs(turned) > 15 and moved > 10:      # learn here too
                     k = wrap(h - h_before) / turned
