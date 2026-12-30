@@ -21,6 +21,10 @@ import numpy as np, cv2
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import parkvision as detect  # noqa: E402
+try:
+    import livestate as borge_link_live  # noqa: E402
+except ImportError:
+    borge_link_live = None
 STEP = str(HERE / "step.py")
 SV = "http://127.0.0.1:" + os.environ.get("BORGE_PARKVIEW_PORT", "8766")
 CAMDIR = Path(os.environ.get("BORGE_CAMERA_DIR", Path.home() / "borge-camera"))
@@ -51,7 +55,9 @@ def post(path, body):
     try: urllib.request.urlopen(urllib.request.Request(SV + path, data=body, method="POST"), timeout=3).read()
     except Exception: pass
 
-def note(t): post("/note", t.encode())
+def note(t):
+    post("/note", t.encode())
+    if borge_link_live: borge_link_live.note("autopark", t)
 
 def overlay(**kw): post("/overlay", json.dumps(kw).encode())
 
@@ -139,6 +145,7 @@ def main():
                   v=round(v, 4), rate=round(rate, 4), moves=rob.moves, used=rob.used)
         log.write(json.dumps(kw) + "\n"); log.flush()
     def show(text):
+        if borge_link_live: borge_link_live.note("autopark", f"{phase}: {text}")
         overlay(T=T.tolist(), S=S.tolist(), P=P.tolist(), h=h, phase=phase, text=text)
     rec(ev="start", C=C.tolist(), axis=axis.tolist(), score=score)
     show("autopark: start")
@@ -197,7 +204,10 @@ def main():
                     show("blocked: other way"); drive(-sign, 400); continue
                 if abs(turned) > 15 and moved > 10:      # learn the spin rate from predicted vs measured
                     actual = wrap(h - h_before)
-                    if 0.4 < actual / turned < 2.0: rate = 0.6 * rate + 0.4 * rate * actual / turned
+                    # wide range: on a tired battery turns came out at 1/4 of the asked angle
+                    # (2026-12-30, after about 1.5 h of tests on one battery)
+                    k = actual / turned
+                    if 0.1 < k < 3.0: rate = max(0.006, 0.5 * rate + 0.5 * rate * k)
                 rec(ev="approach", turned=turned, moved=moved); show(f"approach: {dist:.0f}px to line-up")
 
             else:   # back-in: reverse along the axis, steering at the target
@@ -217,11 +227,15 @@ def main():
                     aim = axis * max(along, 25) + perp * lat * 1.5   # travel direction while reversing
                     want = wrap(ang(aim) + 180)
                     tol = 10
+                h_before = h
                 turned, r = turn_to(want, tol)
                 if r == "blocked":
                     show("turn blocked: forward a bit"); drive(+1, 400); continue
                 ms = min(700, max(150, along / v))
                 r, moved = drive(-1, ms)
+                if abs(turned) > 15 and moved > 10:      # learn here too
+                    k = wrap(h - h_before) / turned
+                    if 0.1 < k < 3.0: rate = max(0.006, 0.5 * rate + 0.5 * rate * k)
                 rec(ev="back-in", along=along, lat=lat, turned=turned, moved=moved)
                 show(f"backing in: {along:.0f}px to go, {lat:+.0f}px off line")
                 if r == "blocked": raise RuntimeError("blocked while backing in")

@@ -90,5 +90,32 @@ class Tracker(unittest.TestCase):
         self.assertGreater(score, 0.9)
 
 
+
+@unittest.skipIf(cv2 is None, "needs opencv")
+class Live(unittest.TestCase):
+    """The right-hand panel names the firmware layer in charge from the same numbers it uses."""
+    def ex(self, **b):
+        b.setdefault("at", 1); return parkvision.explain(b, 0.5)
+
+    def test_modes(self):
+        self.assertEqual(parkvision.explain({}, None)[0], "no live data")
+        self.assertEqual(self.ex(mode="still")[0], "STILL mode")
+        self.assertEqual(self.ex(mode="remote", a4=5, a5=31)[1][2], ("front guard: forward blocked", True))
+
+    def active(self, **b):
+        return [s for s, on in self.ex(mode="seek", **b)[1] if on]
+
+    def test_seek_layers(self):
+        self.assertTrue(self.active(st=0, a3=30, a4=31, a5=31, head=135)[0].startswith("6 explore"))
+        self.assertTrue(self.active(st=0, a3=30, a4=6, a5=31, head=135)[0].startswith("4 avoid"))
+        self.assertTrue(self.active(st=0, a3=10, a4=31, a5=31, head=135)[0].startswith("5 found"))
+        self.assertTrue(self.active(st=0, a3=7, a4=31, a5=31, head=135)[0].startswith("6 explore"))  # ghost range
+        self.assertTrue(self.active(st=2, a3=30, a4=31, a5=31, head=135)[0].startswith("1 waiting"))
+
+    def test_draw_adds_panel(self):
+        img = np.zeros((360, 640, 3), np.uint8)
+        out = parkvision.draw_live(img, [100, 100, 80, 80], {"borge": {"at": 10, "mode": "seek", "a3": 7, "st": 0}}, now=10.5)
+        self.assertEqual(out.shape, (360, 640 + 330, 3))
+
 if __name__ == "__main__":
     unittest.main()

@@ -32,6 +32,13 @@ class StatusParsing(unittest.TestCase):
         self.assertTrue(fb({"a4": 31, "guard": 10}))               # unknown = not safe
         self.assertTrue(fb(None))
 
+    def test_spin_is_not_forward(self):           # same rule as the firmware since 2026-12-30
+        self.assertFalse(step.is_forward(255, -255))
+        self.assertFalse(step.is_forward(-255, 255))
+        self.assertTrue(step.is_forward(255, 0))     # pivot on one track: nose goes forward
+        self.assertTrue(step.is_forward(255, 255))
+        self.assertFalse(step.is_forward(-255, -255))
+
 
 class Caps(unittest.TestCase):
     def test_step_length(self):

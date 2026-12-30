@@ -15,6 +15,11 @@ import select
 import time
 from pathlib import Path
 
+try:
+    import livestate          # parking view: what borgE reports (never raises)
+except ImportError:           # pragma: no cover
+    livestate = None
+
 DEFAULT_PORT = "/dev/ttyUSB0"
 REPLY_PREFIXES = ("OK", "ERR", "STOP", "MODE", "LOG", "borgE", "S ", "T ")
 
@@ -81,6 +86,8 @@ class Link:
         if self.echo:
             self.echo(f"{self.clock() - self.t0:5.2f} > {cmd}")
         os.write(self.fd, cmd.encode("ascii") + b"\n")
+        if livestate:
+            livestate.line(">", cmd)
 
     def read(self, seconds, until=None):
         """Read lines for up to `seconds`. If `until` (a tuple of prefixes) is
@@ -106,6 +113,8 @@ class Link:
                     continue
                 self.lines.append(line)
                 new.append(line)
+                if livestate:
+                    livestate.line("<", line)
                 if self.echo:
                     self.echo(f"{self.clock() - self.t0:5.2f} < {line}")
                 if until and line.startswith(until):

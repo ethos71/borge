@@ -83,7 +83,12 @@ def save_state(path, state):
 # ── checks that need no robot ────────────────────────────────────────────────
 
 def is_forward(left, right):
-    return left > 0 or right > 0      # same as the firmware's forwardBlocked()
+    """Same as the firmware's forwardBlocked(): a spin on the spot (tracks opposite ways)
+    is not forward. borgE OS builds before 2026-12-30 still refuse spins near a wall
+    themselves; step.py then reports "blocked"."""
+    if (left > 0 and right < 0) or (left < 0 and right > 0):
+        return False
+    return left > 0 or right > 0
 
 
 def check_request(left, right, ms, used_ms, budget_ms):
@@ -143,6 +148,8 @@ def run_step(port, left, right, ms, state_file, budget_ms, boot_s=3.0, echo=None
     RuntimeError/OSError. `stop` is always sent once the port is open."""
     state = load_state(state_file)
     warnings = check_request(left, right, ms, state["used_ms"], budget_ms)
+    if borge_link.livestate:
+        borge_link.livestate.note("step.py", f"one move: drive {left} {right} for {ms} ms, then stop")
     fd = (open_fn or borge_link.open_port)(port)
     link = borge_link.Link(fd, echo=echo)
     try:

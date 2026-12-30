@@ -48,7 +48,8 @@ turn on the spot.
 | `usbguard.py` | Opens the port the moment borgE appears on USB (that resets it into still), stops it if it still started seek, prints `status` and the run diary, and holds it still until unplugged. |
 | `step.py` | One step: connect, check the front sensors, `mode remote`, one `drive`, `stop` (always), picture. Prints JSON. |
 | `locate.py` | Finds the robot in a picture and reports its offset in pixels from the baseline, and from a coloured tape marker. Prints JSON. |
-| `parkview.py` | Parking view on http://127.0.0.1:8766/: the live picture with the tape box, the tracked robot, the planner's target, line-up point, path and believed heading drawn on it (OpenCV). `/state` gives the tracked box as JSON. |
+| `livestate.py` | Shared live file (`~/borge-camera/live.json`): every USB tool writes borgE's last readings and its commands/replies there; `parkview.py` draws them. `BORGE_LIVE=off` turns it off. |
+| `parkview.py` | Parking view on http://127.0.0.1:8766/: the live picture with the tape box, the tracked robot, the planner's target, line-up point, path and believed heading drawn on it (OpenCV), borgE's sensor readings on the robot (eye and floor in inches: green clear, red near, yellow = ghost range 8 in or less; track arrows; head), and a panel on the right with which part of borgE's program is in charge (worked out from its readings), what the laptop tool is doing, and the last messages. Live while `usbguard.py` holds the port: it turns telemetry on. `/state` gives the tracked box as JSON. |
 | `autopark.py` | Parks borgE in a blue tape U by itself: reads the robot's place from `parkview.py`, learns its heading from each straight move, turns and backs in, every move through `step.py`. |
 | `parkvision.py` | Tape-box finder (three strips fitted as lines) and template tracker shared by the two above. |
 | `borge_link.py`, `camlib.py` | Shared serial and camera helpers. |
@@ -149,3 +150,9 @@ started backing in 30 px off the line with a heading measured from a 7 px move
 when more than 10 px off in the last stretch, "parked" only within 12 px, exit
 code 3 otherwise). Run 5, from where run 4 ended: 12 moves, 7.7 s, 2 px from
 target, both tracks inside (left track at the tape's inner edge).
+
+Run 8 (2026-12-30, after about 1.5 h of tests on one battery): hit the 25-move
+limit. Turns came out at a quarter of the asked angle and straight moves at
+half speed (0.02 px/ms against 0.044), and the turn rate wasn't learned because
+measurements under 0.4x were thrown away. Now it learns from 0.1x to 3x, also
+while backing in. Run 9, same spot: 15 moves, 9.1 s, 7 px from target.

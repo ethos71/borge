@@ -5,6 +5,8 @@ commands from the master side and answers with the same reply lines as
 borgE OS (the robot's firmware). Nothing here touches real hardware.
 """
 import os
+
+os.environ.setdefault("BORGE_LIVE", "off")   # tests never write the parking view's live file
 import select
 import threading
 import time
@@ -48,7 +50,7 @@ class FakeBorge:
     def status_line(self):
         return (f"S t=1234 mode={self.mode} a5={self.a5} a4={self.a4} a3=20 raw=0,0,0 "
                 f"L=0 R=0 head=off maxspeed=160 left=m4 guard={self.guard} person=12 "
-                f"spin=58 boots=7")
+                f"spin=58 ons=7 bo=0")
 
     def _handle(self, cmd):
         self.commands.append(cmd)

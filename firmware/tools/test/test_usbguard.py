@@ -35,7 +35,7 @@ class Guard(unittest.TestCase):
     def test_seek_start_is_stopped_then_status_and_diary(self):
         fake = FakeBorge(start="seek")
         lines = self.run_guard(fake, unplug_after=4)
-        self.assertEqual(fake.commands, ["stop", "status", "log"])
+        self.assertEqual(fake.commands, ["stop", "status", "log", "telemetry on"])
         text = "\n".join(lines)
         self.assertIn("start=seek", text)
         self.assertIn("S t=", text)
@@ -44,7 +44,7 @@ class Guard(unittest.TestCase):
     def test_still_start_is_left_alone(self):
         fake = FakeBorge(start="still")
         self.run_guard(fake, unplug_after=4)
-        self.assertEqual(fake.commands, ["status", "log"])
+        self.assertEqual(fake.commands, ["status", "log", "telemetry on"])
 
 
 class Catch(unittest.TestCase):

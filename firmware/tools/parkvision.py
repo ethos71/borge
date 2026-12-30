@@ -1,5 +1,6 @@
 """Parking vision (OpenCV): find the blue tape U on the floor, its centre and its way in; track borgE
 by template matching; draw both and the planner overlay. Used by parkview.py and autopark.py."""
+import time
 import cv2, numpy as np
 
 def find_tape(bgr):
@@ -123,3 +124,128 @@ def draw_plan(out, ov):
     if ov.get("text"):
         cv2.rectangle(out, (0, out.shape[0] - 24), (out.shape[1], out.shape[0]), (0, 0, 0), -1)
         cv2.putText(out, ov["text"], (6, out.shape[0] - 7), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 255, 255), 1, cv2.LINE_AA)
+
+
+# ---------------------------------------------------------------- live sensors + code panel
+GUARD_IN, PERSON_IN, GHOST_IN, HEAD_C = 10, 12, 8, 135    # borgE OS defaults
+STATES = {0: "SEARCH", 1: "FOUND", 2: "STUCK"}
+F = cv2.FONT_HERSHEY_SIMPLEX
+
+
+def _txt(img, s, p, col=(235, 235, 235), sc=0.45, th=1):
+    cv2.putText(img, s, p, F, sc, (0, 0, 0), th + 2, cv2.LINE_AA)
+    cv2.putText(img, s, p, F, sc, col, th, cv2.LINE_AA)
+
+
+def _num(b, k):
+    v = b.get(k)
+    return v if isinstance(v, int) else None
+
+
+def explain(b, age):
+    """Readings (a parsed T/S line) -> (title, [(line, active)]): which layer of the firmware is
+    in charge, worked out on the laptop from the same numbers the firmware uses."""
+    if not b or age is None or age > 5:
+        return "no live data", [("borgE isn't sending readings", True),
+                                ("(laptop not connected, or telemetry off)", False)]
+    mode = b.get("mode", "?")
+    a3, a4, a5 = _num(b, "a3"), _num(b, "a4"), _num(b, "a5")
+    head = _num(b, "head")
+    L, R = _num(b, "L") or 0, _num(b, "R") or 0
+    guard = _num(b, "guard") or GUARD_IN
+    person = _num(b, "person") or PERSON_IN
+    if mode == "boot":
+        return "starting up", [("power-on: waits, then picks still or play", True)]
+    if mode == "still":
+        return "STILL mode", [("motors off, head off", True),
+                              ("waiting for laptop commands", True),
+                              ("(the laptop holds it here while plugged in)", False)]
+    if mode == "remote":
+        moving = "driving L=%d R=%d" % (L, R) if (L or R) else "tracks stopped"
+        blocked = a4 is not None and a5 is not None and min(a4, a5) <= guard
+        return "REMOTE mode", [("drives only when the laptop says", True), (moving, bool(L or R)),
+                               ("front guard: forward blocked" if blocked else "front guard: clear", blocked)]
+    if mode == "seek":
+        st = STATES.get(_num(b, "st"), "?")
+        floor = a4 is not None and a5 is not None and min(a4, a5) <= guard
+        centred = head is not None and abs(head - HEAD_C) <= 12
+        eye_p = a3 is not None and GHOST_IN < a3 <= person
+        ghost = a3 is not None and 0 < a3 <= GHOST_IN
+        rows = [("1 waiting (found / stuck)", st != "SEARCH"),
+                ("2 search timer (30 s) -> word 2", False),
+                ("3 escape: sweeps all the same", False),
+                ("4 avoid: floor sensor <= %d in" % guard, st == "SEARCH" and floor),
+                ("5 found: eye 9-%d in, head ahead, x3" % person, st == "SEARCH" and not floor and eye_p and centred),
+                ("6 explore: sweep head, drive forward", st == "SEARCH" and not floor and not (eye_p and centred))]
+        if ghost and st == "SEARCH":
+            rows.append(("eye %d in: ghost range, not counted" % a3, False))
+        return "PLAY mode: %s" % st, rows
+    return "mode " + str(mode), []
+
+
+def draw_live(out, box, live, now=None):
+    """Draw borgE's sensors on it (tracked box) and add a panel on the right. Returns a new image."""
+    now = now or time.time()
+    b = (live or {}).get("borge") or {}
+    age = now - b["at"] if b.get("at") else None
+    fresh = age is not None and age <= 5
+    a3, a4, a5 = _num(b, "a3"), _num(b, "a4"), _num(b, "a5")
+    guard = _num(b, "guard") or GUARD_IN
+    person = _num(b, "person") or PERSON_IN
+    if box and fresh:
+        x, y, w, h = box
+        def col(v, near):
+            return (0, 0, 255) if v is not None and v <= near else (0, 220, 0)
+        # floor sensors: the two front corners (a5 = left, a4 = right, from borgE's view; the
+        # camera looks at borgE, so positions are labels, not exact)
+        for v, p, name in ((a5, (x, y + h + 16), "floor L"), (a4, (x, y + h + 32), "floor R")):
+            if v is not None:
+                _txt(out, f"{name} {v}in", p, col(v, guard), 0.42)
+        if a3 is not None:
+            c = (0, 255, 255) if a3 <= GHOST_IN else col(a3, person)
+            tag = " ghost?" if 0 < a3 <= GHOST_IN and b.get("head") not in (None, "off") else ""
+            _txt(out, f"eye {a3}in{tag}", (x, y - 42), c, 0.5, 1)
+            ln = int(np.clip(a3, 0, 60) * 2)        # eye bar: 2 px per inch, to 60 in
+            cv2.rectangle(out, (x, y - 37), (x + 120, y - 32), (60, 60, 60), -1)
+            cv2.rectangle(out, (x, y - 37), (x + min(ln, 120), y - 32), c, -1)
+        L, R = _num(b, "L") or 0, _num(b, "R") or 0
+        for v, xx in ((L, x - 10), (R, x + w + 10)):          # track arrows: up = forward
+            if v:
+                yc = y + h // 2; d = int(np.sign(v) * min(40, 10 + abs(v) // 8))
+                cv2.arrowedLine(out, (xx, yc), (xx, yc - d), (255, 120, 0), 3, tipLength=0.35)
+        hd = b.get("head")
+        _txt(out, "head " + (f"{hd}" if hd != "off" else "off"), (x + w + 6, y + 12), (255, 255, 255), 0.42)
+
+    W = 330
+    panel = np.full((out.shape[0], W, 3), 24, np.uint8)
+    y = 22
+    def line(s, c=(220, 220, 220), sc=0.48, step=19):
+        nonlocal y
+        cv2.putText(panel, s[:44], (10, y), F, sc, c, 1, cv2.LINE_AA); y += step
+    line("borgE right now", (0, 220, 255), 0.6, 24)
+    title, rows = explain(b, age)
+    line(title, (255, 255, 255), 0.55, 22)
+    for s, on in rows:
+        line(("> " if on else "  ") + s, (0, 230, 0) if on else (130, 130, 130), 0.42, 18)
+    y += 6
+    if fresh:
+        line("readings (%.1f s ago)" % age, (0, 220, 255), 0.5, 20)
+        line("eye %s in   floor L %s  R %s" % (a3, a5, a4), sc=0.45)
+        line("tracks L=%s R=%s   head %s" % (b.get("L"), b.get("R"), b.get("head")), sc=0.45)
+        y += 4
+    lt = (live or {}).get("tool"); ld = (live or {}).get("doing")
+    if ld:
+        line("laptop: " + (lt or ""), (0, 220, 255), 0.5, 20)
+        words = ld.split(); cur = ""
+        for wd in words:
+            if len(cur) + len(wd) > 40: line(cur, sc=0.42, step=17); cur = ""
+            cur += wd + " "
+        if cur: line(cur, sc=0.42, step=17)
+        y += 4
+    ev = (live or {}).get("events") or []
+    if ev:
+        line("last messages", (0, 220, 255), 0.5, 20)
+        for t, d, s in ev[-max(0, (out.shape[0] - y) // 16):]:
+            line("%s %s %s" % (time.strftime("%H:%M:%S", time.localtime(t)), "laptop>" if d == ">" else "borgE<", s),
+                 (200, 200, 120) if d == ">" else (170, 200, 230), 0.38, 16)
+    return np.hstack([out, panel])

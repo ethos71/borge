@@ -62,6 +62,9 @@ def guard(link, exists, log, status_after=3.0, log_after=4.0, clock=time.monoton
         if sent == 1 and el > log_after:
             link.send("log")
             sent = 2
+        if sent == 2 and el > log_after + 1.0:
+            link.send("telemetry on")     # live readings for the parking view while it's held still
+            sent = 3
         if not exists(link.port_path):
             raise OSError("unplugged")
 
@@ -85,6 +88,8 @@ def main(argv=None):
             log(ts(), f"caught after {time.monotonic() - t0:.2f} s")
             link = borge_link.Link(fd)
             link.port_path = port
+            if borge_link.livestate:
+                borge_link.livestate.note("usbguard", "holding borgE still (laptop connected)")
             try:
                 guard(link, os.path.exists, log)
             except OSError:

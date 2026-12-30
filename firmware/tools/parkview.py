@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Parking view: the camera page's live picture with what the parking helper sees drawn on it
-(OpenCV): the blue tape box, borgE (tracked), an arrow to the box, a status line, and the
-planner's overlay from autopark.py. Serves http://127.0.0.1:8766/ (or $BORGE_PARKVIEW_PORT).
+(OpenCV): the blue tape box, borgE (tracked), an arrow to the box, a status line, the
+planner's overlay from autopark.py, borgE's sensor readings drawn on it, and a panel on the
+right with what its program is doing (from livestate.py's file, written by the USB tools). Serves http://127.0.0.1:8766/ (or $BORGE_PARKVIEW_PORT).
 
   python3 firmware/tools/parkview.py X Y W H     # X Y W H = a box around borgE in the picture
 
@@ -14,6 +15,7 @@ from pathlib import Path
 import cv2, numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import parkvision as detect  # noqa: E402
+import livestate  # noqa: E402
 SRC = os.environ.get("BORGE_CAMERA_URL", "http://127.0.0.1:8765").rstrip("/") + "/stream"
 PORT = int(os.environ.get("BORGE_PARKVIEW_PORT", "8766"))
 if len(sys.argv) < 5: raise SystemExit(__doc__)
@@ -47,6 +49,10 @@ def worker():
                 with lock: ov = state.get("overlay")
                 out = detect.draw(img, tape, box, s, note)
                 if ov: detect.draw_plan(out, ov)
+                lp = livestate.path()
+                try: live = json.loads(lp.read_text()) if lp else None
+                except (OSError, ValueError): live = None
+                out = detect.draw_live(out, [int(v) for v in box], live)
                 ok, enc = cv2.imencode(".jpg", out, [cv2.IMWRITE_JPEG_QUALITY, 80])
                 with lock: state["jpg"] = enc.tobytes(); state["raw"] = jpg; state["box"] = [int(v) for v in box]; state["score"] = float(s); state["t"] = now
         except Exception as ex:
@@ -54,16 +60,27 @@ def worker():
 
 PAGE = b"""<!doctype html><title>borgE - parking view</title><body style="margin:0;background:#111;color:#ddd;font-family:sans-serif">
 <p style="margin:6px">What the parking helper sees (OpenCV): <span style="color:#0cf">cyan = tape box</span>, <span style="color:#0d0">green = borgE</span>, <span style="color:#f0f">pink = way to the box</span>, <span style="color:#ff0">yellow X = target</span>, white = line-up point and plan, <span style="color:#f80">orange = where it thinks the front points</span></p>
-<img src="/stream" style="width:100%;max-width:960px"></body>"""
+<p style="margin:6px">On borgE: eye and floor readings in inches (<span style="color:#0d0">green = clear</span>, <span style="color:#f33">red = near</span>, <span style="color:#ff0">yellow = ghost range</span>), blue arrows = tracks. Right: what borgE's program is doing, from its own readings over USB.</p>
+<img id="v" src="/frame.jpg" style="width:100%;max-width:1300px">
+<p id="t" style="margin:6px;color:#888"></p>
+<script>
+// a fresh picture every second (the MJPEG stream stalled in some browsers)
+const v = document.getElementById("v"), t = document.getElementById("t");
+setInterval(() => {
+  const n = new Image();
+  n.onload = () => { v.src = n.src; t.textContent = "updated " + new Date().toLocaleTimeString(); };
+  n.src = "/frame.jpg?t=" + Date.now();
+}, 1000);
+</script></body>"""
 
 class H(http.server.BaseHTTPRequestHandler):
     def log_message(self, *a): pass
     def do_GET(self):
         if self.path == "/":
             self.send_response(200); self.send_header("Content-Type", "text/html"); self.end_headers(); self.wfile.write(PAGE); return
-        if self.path == "/frame.jpg":
+        if self.path.split("?")[0] == "/frame.jpg":
             with lock: j = state["jpg"]
-            self.send_response(200 if j else 503); self.send_header("Content-Type", "image/jpeg"); self.end_headers(); self.wfile.write(j or b""); return
+            self.send_response(200 if j else 503); self.send_header("Content-Type", "image/jpeg"); self.send_header("Cache-Control", "no-store"); self.end_headers(); self.wfile.write(j or b""); return
         if self.path == "/raw.jpg":
             with lock: j = state.get("raw")
             self.send_response(200 if j else 503); self.send_header("Content-Type", "image/jpeg"); self.end_headers(); self.wfile.write(j or b""); return
