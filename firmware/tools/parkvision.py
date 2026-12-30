@@ -8,6 +8,12 @@ def find_tape(bgr):
     hsv = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV)
     m = cv2.inRange(hsv, (100, 150, 110), (125, 255, 255))
     m[: bgr.shape[0] // 2] = 0                     # floor only (lower half); skips blue things on shelves
+    if cv2.countNonZero(m) < 1500:
+        # Bright afternoon light washes the tape out (measured 2026-12-30 13:30: tape S ~138,
+        # V ~227; the blue rug S ~91, V ~105). Only used when the strict rule finds almost nothing,
+        # because in the evening the rug's edge passes this looser rule.
+        m = cv2.inRange(hsv, (100, 80, 160), (125, 255, 255))
+        m[: bgr.shape[0] // 2] = 0
     m = cv2.morphologyEx(m, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
     cs, _ = cv2.findContours(m, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
     cs = [c for c in cs if cv2.contourArea(c) > 150]
@@ -69,6 +75,7 @@ def _ransac_line(P, thr=7.0, iters=300, rng=np.random.default_rng(1)):
         d = d / n; nrm = np.array([-d[1], d[0]])
         inl = np.abs((P - a) @ nrm) < thr
         if best is None or inl.sum() > best.sum(): best = inl
+    if best is None or best.sum() < 2: return None   # all points within 15 px: no line
     Q = P[best]; m = Q.mean(0)  # fit centre line of a filled strip
     _, _, vt = np.linalg.svd(Q - m); d = vt[0]
     t = (Q - m) @ d
@@ -85,7 +92,9 @@ def box_geometry(mask):
     segs = []
     for _ in range(3):
         if len(P) < 20: break
-        inl, m, d, e0, e1 = _ransac_line(P)
+        fit = _ransac_line(P)
+        if fit is None: break
+        inl, m, d, e0, e1 = fit
         n = np.array([-d[1], d[0]]); clear = np.abs((P - m) @ n) < 11
         segs.append((np.hypot(*(e1 - e0)), m, d, e0, e1)); P = P[~clear]
     if len(segs) < 3: return None

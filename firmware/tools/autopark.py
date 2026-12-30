@@ -33,7 +33,8 @@ NAV_STATE = str(CAMDIR / "autopark-session.json")
 
 FULL = 255                    # firmware caps to maxspeed 160
 STRAIGHT_MAX = 1000           # ms per straight command
-TURN_MAX = 1000               # ms per turn command
+TURN_MAX = 250                # ms per turn command. Was 1000: on fresh batteries (2026-12-30 13:41) one
+                              # 763 ms spin changed borgE's look so much that the tracker jumped to the shelf
 STAGE_PX = 110                # line-up point this far out of the box, on its axis
 DEEP_PX = 9                   # final foot point this far past box_geometry's centre (measured on the
                               # 2026-12-30 parks; also = that centre's bias, see test_parkvision)
@@ -67,6 +68,17 @@ def wrap(a): return (a + 180) % 360 - 180
 
 def foot(box):
     x, y, w, h = box; return np.array([x + w / 2, y + h - 8], float)
+
+def refresh_tracker(settle=0.6):
+    """After a move: if the tracker still has borgE (not the tag), take a new template there.
+    Returns the tracker score (1.0 when the tag is in charge)."""
+    time.sleep(settle)
+    try: st = json.loads(get("/state"))
+    except Exception: return 0.0
+    if st.get("src") == "tag": return 1.0
+    if st.get("box") and st.get("score", 0) > 0.45:
+        post("/seed", " ".join(str(int(v)) for v in st["box"]).encode())
+    return float(st.get("score") or 0.0)
 
 SEEN = {"h": None}             # heading from borgE's AprilTag in the last look(), or None
 
@@ -112,11 +124,13 @@ class Robot:
         if r != "driven": raise RuntimeError(f"step result {r!r}")
         return "ok"
     def turn(self, deg, rate):
-        """deg > 0 = clockwise on screen = spin right (L+, R-)."""
+        """deg > 0 = clockwise on screen = spin right (L+, R-). Short steps, and the tracker's
+        picture of borgE is renewed after each one, so its look only changes a little at a time."""
         ms = abs(deg) / rate; L, R = (FULL, -FULL) if deg > 0 else (-FULL, FULL)
         res = []; left = ms
         while left >= 60:
             k = min(left, TURN_MAX); res.append(self.cmd(L, R, k)); left -= k
+            if not self.dry and refresh_tracker() < 0.45: break   # lost: the main loop stops
         return ("blocked" if "blocked" in res else "ok"), ms
     def straight(self, sign, ms):
         return self.cmd(FULL * sign, FULL * sign, ms)
