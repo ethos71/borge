@@ -42,7 +42,7 @@ turn on the spot.
 
 | File | What it does |
 |---|---|
-| `camview.py` | Camera page on http://127.0.0.1:8765/: live view, Take picture, Start/Stop recording (`/snap`, `/rec/start`, `/rec/stop`, `/status`, `/frame.jpg`, `/stream`). |
+| `camview.py` | Camera page on http://127.0.0.1:8765/: live view, Take picture, Start/Stop recording, Start/Stop camera (`/snap`, `/rec/start`, `/rec/stop`, `/camera/start`, `/camera/stop`, `/status`, `/frame.jpg`, `/stream`). Turns itself off when the webcam's lens cover closes (picture uniform black for 3 s; recording finished, webcam released) and back on when it opens (checked every 3 s), the same rule as the vi camera app. |
 | `darkwatch.py` | Stops the recording when the picture stays dark for 2 s (camera cover closed), so the person beside the robot can end it. |
 | `recwait.py` | Waits until a recording finishes and prints the file. |
 | `usbguard.py` | Opens the port the moment borgE appears on USB (that resets it into still), stops it if it still started seek, prints `status` and the run diary, and holds it still until unplugged. |

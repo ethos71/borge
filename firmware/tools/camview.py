@@ -15,7 +15,13 @@ Endpoints (the page uses them; so can a script or an agent):
   POST /snap         save the latest frame      -> {"file": ...}
   POST /rec/start    start recording            -> {"file": ...}
   POST /rec/stop     stop and finish the file   -> {"file": ..., "seconds": ...}
-  GET  /status       {"recording", "file", "seconds", "recent": [...]}
+  POST /camera/stop  camera off (webcam released) until /camera/start
+  POST /camera/start camera on
+  GET  /status       {"camera", "off_reason", "recording", "file", "seconds", "recent": [...]}
+
+Lens cover: when the picture is uniform black for 3 s (the webcam's cover closed) the camera
+turns off by itself: recording finished, webcam released. While the cover is closed it opens
+the webcam for about a second every 3 s, and turns back on when the cover is open.
 
 Needs ffmpeg on PATH. The camera is read as MJPEG (most USB webcams offer it:
 `ffmpeg -f v4l2 -list_formats all -i /dev/video0`). Sound is recorded only with
@@ -37,6 +43,34 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import camlib  # noqa: E402
+
+try:
+    from PIL import Image
+except ImportError:          # pragma: no cover - no cover detection without Pillow
+    Image = None
+
+# Lens cover (same rule as Dominick's vi camera app, bin/camera-app.py): a covered lens is
+# uniform black, so the test is low VARIATION and dark, not darkness alone (a dim room still
+# has structure). vi measured covered = mean 2.6/7.6, std 2.2/1.7; a dim room = mean 21.8,
+# std 33.1. borgE's webcam with the cover closed read mean 0.0, std 0.0 (2026-12-30).
+DARK_MEAN, DARK_STD, DARK_HITS = 15.0, 6.0, 3     # 3 one-second samples in a row
+PROBE_S, PROBE_FRAMES = 3.0, 20                   # cover closed: look again every 3 s
+
+
+def covered(jpg):
+    """True if this JPEG looks like a closed lens cover (uniform black)."""
+    if Image is None or not jpg:
+        return False
+    import io
+    try:
+        im = Image.open(io.BytesIO(jpg))
+        im.draft("L", (160, 120))
+        g = im.convert("L").resize((80, 60))
+    except Exception:            # noqa: BLE001 - a broken frame is not a cover
+        return False
+    from PIL import ImageStat
+    st = ImageStat.Stat(g)
+    return st.mean[0] < DARK_MEAN and st.stddev[0] < DARK_STD
 
 
 def stamp():
@@ -77,6 +111,8 @@ class Camera:
         self.proc = None
         self.file = None
         self.t0 = 0.0
+        self.on = True           # camera wanted on
+        self.reason = None       # why it is off: "cover closed" or "stopped"
 
     def feed(self, jpg):
         with self.cond:
@@ -104,6 +140,25 @@ class Camera:
         f = self.out / f"borge-{stamp()}-{int(now * 1000) % 1000:03d}.jpg"
         f.write_bytes(jpg)
         return {"file": str(f)}
+
+    def turn_off(self, reason):
+        """Camera off: recording finished, last picture dropped, webcam released by the
+        reader loop. "cover closed" comes back on by itself when the cover opens; "stopped"
+        only with Start (POST /camera/start)."""
+        with self.cond:
+            self.on, self.reason, self.jpg = False, reason, None
+            self.cond.notify_all()
+        out = self.rec_stop() if self.recording() else {}
+        print(time.strftime("%H:%M:%S"), "camera off:", reason, flush=True)
+        return {"camera": "off", "reason": reason, **({"saved": out.get("file")} if out.get("file") else {})}
+
+    def turn_on(self, why="started"):
+        with self.cond:
+            was = self.on
+            self.on, self.reason = True, None
+        if not was:
+            print(time.strftime("%H:%M:%S"), "camera on:", why, flush=True)
+        return {"camera": "on"}
 
     def recording(self):
         return bool(self.proc and self.proc.poll() is None)
@@ -143,23 +198,86 @@ class Camera:
             f, t0 = self.file, self.t0
         recent = sorted((p.name for p in self.out.iterdir() if p.suffix in (".jpg", ".mp4")),
                         reverse=True)[:8]
-        return {"recording": on, "file": f if on else None,
+        return {"camera": "on" if self.on else "off", "off_reason": self.reason,
+                "recording": on, "file": f if on else None,
                 "seconds": round(self.clock() - t0, 1) if on else 0, "recent": recent}
 
 
-def read_camera(cam, device, popen=subprocess.Popen):
-    """Feed frames from the webcam (through ffmpeg) into cam until it ends."""
-    p = popen(grab_cmd(device), stdout=subprocess.PIPE)
-    buf = b""
-    while True:
-        chunk = p.stdout.read(65536)
-        if not chunk:
-            print("camera stream ended (is the device right? is it in use?)",
-                  file=sys.stderr, flush=True)
-            return
-        frames, buf = camlib.split_jpegs(buf + chunk)
-        for f in frames:
-            cam.feed(f)
+def reap(p):
+    """Stop ffmpeg for real: close its pipe first (else it can block writing and never act on
+    SIGTERM, keeping the webcam busy - seen in vi's camera app), then terminate/kill."""
+    for f in (p.stdout, p.stderr):
+        try:
+            if f:
+                f.close()
+        except Exception:        # noqa: BLE001
+            pass
+    try:
+        p.terminate()
+        p.wait(timeout=3)
+    except Exception:            # noqa: BLE001
+        try:
+            p.kill()
+            p.wait(timeout=3)
+        except Exception:        # noqa: BLE001
+            pass
+
+
+def read_camera(cam, device, popen=subprocess.Popen, clock=time.monotonic):
+    """Feed frames from the webcam into cam until the camera is turned off or the stream
+    ends. A closed lens cover (DARK_HITS one-second samples in a row) turns it off."""
+    p = popen(grab_cmd(device), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)   # ffmpeg moans "broken pipe" when stopped
+    buf, dark, last = b"", 0, 0.0
+    try:
+        while cam.on:
+            chunk = p.stdout.read(65536)
+            if not chunk:
+                print("camera stream ended (is the device right? is it in use?)",
+                      file=sys.stderr, flush=True)
+                return False
+            frames, buf = camlib.split_jpegs(buf + chunk)
+            for f in frames:
+                cam.feed(f)
+            if frames and clock() - last >= 1.0:
+                last = clock()
+                dark = dark + 1 if covered(frames[-1]) else 0
+                if dark >= DARK_HITS:
+                    cam.turn_off("cover closed")
+        return True
+    finally:
+        reap(p)
+
+
+def cover_open(device, popen=subprocess.Popen):
+    """Open the webcam for about a second (PROBE_FRAMES frames) and say if any frame is not
+    covered. The webcam is released again straight away."""
+    cmd = grab_cmd(device)
+    cmd[cmd.index("pipe:1"):cmd.index("pipe:1")] = ["-frames:v", str(PROBE_FRAMES)]
+    p = popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    try:
+        data = p.stdout.read()
+    finally:
+        reap(p)
+    frames, _ = camlib.split_jpegs(data)
+    return any(not covered(f) for f in frames)
+
+
+def camera_loop(cam, device, popen=subprocess.Popen, sleep=time.sleep, loops=None):
+    """Run the webcam while cam.on; while off because the cover is closed, look every
+    PROBE_S seconds and turn it back on when the cover opens."""
+    n = 0
+    while loops is None or n < loops:
+        n += 1
+        if cam.on:
+            if not read_camera(cam, device, popen):
+                sleep(2.0)                       # stream broke: try again
+        elif cam.reason == "cover closed":
+            if cover_open(device, popen):
+                cam.turn_on("cover opened")
+            else:
+                sleep(PROBE_S)
+        else:
+            sleep(0.5)                           # stopped with the button
 
 
 PAGE = b"""<!doctype html><html><head><title>borgE camera</title><meta charset="utf-8">
@@ -167,15 +285,17 @@ PAGE = b"""<!doctype html><html><head><title>borgE camera</title><meta charset="
 body{margin:0;background:#111;color:#ddd;font:16px sans-serif;text-align:center}
 img{max-width:100vw;max-height:78vh;display:block;margin:6px auto}
 button{font-size:20px;padding:10px 22px;margin:4px 8px;border-radius:8px;border:0;cursor:pointer}
-#snap{background:#3a6} #rec{background:#c33;color:#fff} #rec.on{background:#600}
+#snap{background:#3a6} #rec{background:#c33;color:#fff} #rec.on{background:#600} #cam{background:#46a;color:#fff}
 #st{margin:4px} #recent{font-size:13px;color:#999}
 </style></head><body>
 <div>borgE camera (live; files are saved on this laptop)</div>
 <img src="/stream">
-<button id="snap">Take picture</button><button id="rec">Start recording</button>
+<button id="snap">Take picture</button><button id="rec">Start recording</button><button id="cam">Stop camera</button>
 <div id="st"></div><div id="recent"></div>
 <script>
-const st=document.getElementById('st'), rb=document.getElementById('rec'), rc=document.getElementById('recent');
+const st=document.getElementById('st'), rb=document.getElementById('rec'), rc=document.getElementById('recent'), cb=document.getElementById('cam');
+let camOn=true;
+cb.onclick=async()=>{await post(camOn?'/camera/stop':'/camera/start'); setTimeout(()=>location.reload(),1500);};
 async function post(p){const r=await fetch(p,{method:'POST'});return r.json();}
 document.getElementById('snap').onclick=async()=>{const j=await post('/snap');st.textContent=j.file?('Saved '+j.file.split('/').pop()):j.error;refresh();};
 rb.onclick=async()=>{const s=await (await fetch('/status')).json();
@@ -183,7 +303,10 @@ rb.onclick=async()=>{const s=await (await fetch('/status')).json();
   st.textContent=s.recording?('Saved '+(j.file||'').split('/').pop()+' ('+j.seconds+' s)'):'Recording...';refresh();};
 async function refresh(){const s=await (await fetch('/status')).json();
   rb.textContent=s.recording?('Stop recording ('+s.seconds+' s)'):'Start recording';
-  rb.className=s.recording?'on':''; rc.textContent='Recent: '+s.recent.join('  ');}
+  rb.className=s.recording?'on':''; rc.textContent='Recent: '+s.recent.join('  ');
+  if(s.camera==='on'&&!camOn) location.reload();
+  camOn=s.camera==='on'; cb.textContent=camOn?'Stop camera':'Start camera';
+  if(!camOn) st.textContent=s.off_reason==='cover closed'?'Camera off: cover closed. It comes back on when you open the cover.':'Camera off. Press Start camera.';}
 setInterval(refresh,1000); refresh();
 </script></body></html>"""
 
@@ -205,7 +328,8 @@ def make_handler(cam):
             self.send_body(json.dumps(obj).encode(), "application/json", code)
 
         def do_POST(self):
-            routes = {"/snap": cam.snap, "/rec/start": cam.rec_start, "/rec/stop": cam.rec_stop}
+            routes = {"/snap": cam.snap, "/rec/start": cam.rec_start, "/rec/stop": cam.rec_stop,
+                      "/camera/start": cam.turn_on, "/camera/stop": lambda: cam.turn_off("stopped")}
             if self.path not in routes:
                 return self.send_error(404)
             self.send_json(routes[self.path]())
@@ -257,7 +381,7 @@ def main(argv=None):
     ap.add_argument("--out", help="where files go (default $BORGE_CAMERA_DIR or ~/borge-camera)")
     a = ap.parse_args(argv)
     cam = Camera(camlib.camera_dir(a.out), a.mic)
-    threading.Thread(target=read_camera, args=(cam, a.device), daemon=True).start()
+    threading.Thread(target=camera_loop, args=(cam, a.device), daemon=True).start()
     srv = serve(cam, a.port)
     print(f"camera page: http://127.0.0.1:{a.port}/  saving to {cam.out}", flush=True)
     try:

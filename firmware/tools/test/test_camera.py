@@ -170,6 +170,82 @@ class CameraPage(unittest.TestCase):
                     os.environ[k] = v
 
 
+
+def textured():
+    buf = io.BytesIO()
+    im = Image.new("RGB", (64, 48))
+    im.putdata([((x * 9) % 256, (y * 13) % 256, 90) for y in range(48) for x in range(64)])
+    im.save(buf, "JPEG")
+    return buf.getvalue()
+
+
+class StreamProc:
+    """Fake ffmpeg grabbing: stdout gives the frames, then ends."""
+    def __init__(self, frames):
+        self.stdout = io.BytesIO(b"".join(frames)); self.stderr = None; self.killed = False
+
+    def terminate(self): self.killed = True
+    def kill(self): self.killed = True
+    def wait(self, timeout=None): return 0
+    def poll(self): return 0
+
+
+class LensCover(unittest.TestCase):
+    """Camera off when the cover closes, on again when it opens (vi camera-app's rule)."""
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.cam = camview.Camera(self.tmp.name, popen=FakeProc)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_covered_is_black_and_flat(self):
+        self.assertTrue(camview.covered(jpeg(0)))
+        self.assertTrue(camview.covered(jpeg(8)))
+        self.assertFalse(camview.covered(jpeg(30)))      # dim but not black
+        self.assertFalse(camview.covered(textured()))
+        self.assertFalse(camview.covered(b"not a jpeg"))
+
+    def test_three_dark_seconds_turn_it_off_and_finish_recording(self):
+        self.cam.rec_start()
+        t = iter(range(100))
+        procs = []
+        def popen(cmd, **kw):
+            p = StreamProc([textured()] + [jpeg(0)] * 5); procs.append(p); return p
+        # one chunk per read: make each read return one frame
+        frames = [textured()] + [jpeg(0)] * 5
+        class OneByOne(StreamProc):
+            def __init__(s): super().__init__([]); s.q = list(frames)
+        def popen1(cmd, **kw):
+            p = OneByOne(); p.stdout.read = lambda n, p=p: p.q.pop(0) if p.q else b""; procs.append(p); return p
+        camview.read_camera(self.cam, "/dev/x", popen=popen1, clock=lambda: float(next(t)))
+        self.assertFalse(self.cam.on)
+        self.assertEqual(self.cam.reason, "cover closed")
+        self.assertFalse(self.cam.recording())             # the recording was finished
+        self.assertIsNone(self.cam.latest())               # no stale picture served
+        self.assertTrue(procs[0].killed)                   # webcam released
+        self.assertEqual(self.cam.status()["camera"], "off")
+
+    def test_opening_the_cover_turns_it_back_on(self):
+        self.cam.turn_off("cover closed")
+        shots = [[jpeg(0)] * 3, [jpeg(0), textured()]]     # still closed, then open
+        cmds = []
+        def popen(cmd, **kw):
+            cmds.append(cmd); return StreamProc(shots.pop(0))
+        camview.camera_loop(self.cam, "/dev/x", popen=popen, sleep=lambda s: None, loops=2)
+        self.assertTrue(self.cam.on)
+        self.assertIn("-frames:v", cmds[0])                # a short look, not the stream
+
+    def test_stop_button_stays_off(self):
+        self.cam.turn_off("stopped")
+        called = []
+        camview.camera_loop(self.cam, "/dev/x", popen=lambda *a, **k: called.append(1),
+                            sleep=lambda s: None, loops=3)
+        self.assertEqual(called, [])                       # never opens the webcam
+        self.cam.turn_on()
+        self.assertTrue(self.cam.on)
+
+
 class DarkWatch(unittest.TestCase):
     def test_brightness(self):
         self.assertLess(darkwatch.brightness(jpeg(5)), 10)
