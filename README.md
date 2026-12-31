@@ -79,7 +79,7 @@ python3 -m unittest discover -s firmware/tools/test -v
    a board marking, the firmware or the chip.
 3. **No secrets.** This repo is public. Passwords, keys, tokens, firmware
    dumps, raw photos and videos stay off GitHub (see `.gitignore`). Camera
-   files go to `~/borge-camera` on the laptop, outside the repo.
+   files go to `~/borge/camera` on the laptop, outside the repo.
 
 ## Where to start
 

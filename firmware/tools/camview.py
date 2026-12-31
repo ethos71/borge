@@ -6,7 +6,7 @@ recording, on this laptop only.
 
 Open http://127.0.0.1:8765/ in a browser. It listens on 127.0.0.1 only.
 Pictures and videos are saved to --out / $BORGE_CAMERA_DIR (default
-~/borge-camera), outside the repo: raw pictures of a room never go on GitHub.
+~/borge/camera), outside the repo: raw pictures of a room never go on GitHub.
 
 Endpoints (the page uses them; so can a script or an agent):
   GET  /             the page
@@ -382,7 +382,7 @@ def main(argv=None):
     ap.add_argument("--mic", default=os.environ.get("BORGE_CAMERA_MIC") or None,
                     help="PulseAudio source to record sound from (default: no sound)")
     ap.add_argument("--port", type=int, default=8765)
-    ap.add_argument("--out", help="where files go (default $BORGE_CAMERA_DIR or ~/borge-camera)")
+    ap.add_argument("--out", help="where files go (default $BORGE_CAMERA_DIR or ~/borge/camera)")
     a = ap.parse_args(argv)
     cam = Camera(camlib.camera_dir(a.out), a.mic)
     threading.Thread(target=camera_loop, args=(cam, a.device), daemon=True).start()

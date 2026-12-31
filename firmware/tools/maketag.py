@@ -2,7 +2,7 @@
 """Print sheet for borgE's AprilTag (tag36h11, id 0): the open-source fiducial marker the
 parking view uses to find borgE and which way it faces, from any camera angle.
 
-  python3 firmware/tools/maketag.py [out.pdf]     # default ~/borge-camera/borge-apriltag.pdf
+  python3 firmware/tools/maketag.py [out.pdf]     # default ~/borge/camera/borge-apriltag.pdf
 
 Print at 100 % (no "fit to page"). The sheet has the tag at 4, 5 and 6 cm (black square
 size), each with its white margin and a FRONT arrow: cut one out with the margin, stick it
@@ -56,5 +56,5 @@ def sheet(out):
 
 
 if __name__ == "__main__":
-    out = Path(sys.argv[1]) if len(sys.argv) > 1 else Path.home() / "borge-camera" / "borge-apriltag.pdf"
+    out = Path(sys.argv[1]) if len(sys.argv) > 1 else Path.home() / "borge" / "camera" / "borge-apriltag.pdf"
     print(sheet(out))

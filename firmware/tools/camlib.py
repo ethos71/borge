@@ -3,7 +3,7 @@ camera page (camview.py) over HTTP, and make side-by-side comparison pictures.
 
 The camera page listens on this laptop only. Its address comes from
 $BORGE_CAMERA_URL (default http://127.0.0.1:8765); pictures and videos go to
-$BORGE_CAMERA_DIR (default ~/borge-camera), outside every repo, because raw
+$BORGE_CAMERA_DIR (default ~/borge/camera), outside every repo, because raw
 pictures of the room never go on GitHub.
 """
 import json
@@ -20,7 +20,7 @@ def camera_url(arg=None):
 
 
 def camera_dir(arg=None):
-    return Path(arg or os.environ.get("BORGE_CAMERA_DIR") or "~/borge-camera").expanduser()
+    return Path(arg or os.environ.get("BORGE_CAMERA_DIR") or "~/borge/camera").expanduser()
 
 
 def split_jpegs(buf):

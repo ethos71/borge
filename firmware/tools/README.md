@@ -30,7 +30,7 @@ group.
 - **Forward is refused when something is close in front**: the same rule as the
   firmware's guard (a low front sensor at or under `guard` inches, default 10).
   Backing up is still allowed.
-- Pictures and videos stay on the laptop (`~/borge-camera` by default), never
+- Pictures and videos stay on the laptop (`~/borge/camera` by default), never
   in the repo.
 
 Speeds are -255..255, capped by the firmware's `maxspeed` (default 160), so
@@ -48,8 +48,8 @@ turn on the spot.
 | `usbguard.py` | Opens the port the moment borgE appears on USB (that resets it into still), stops it if it still started seek, prints `status` and the run diary, and holds it still until unplugged. |
 | `step.py` | One step: connect, check the front sensors, `mode remote`, one `drive`, `stop` (always), picture. Prints JSON. |
 | `locate.py` | Finds the robot in a picture and reports its offset in pixels from the baseline, and from a coloured tape marker. Prints JSON. |
-| `livestate.py` | Shared live file (`~/borge-camera/live.json`): every USB tool writes borgE's last readings and its commands/replies there; `parkview.py` draws them. `BORGE_LIVE=off` turns it off. |
-| `maketag.py` | Print sheet for borgE's AprilTag (tag36h11 id 0, 4/5/6 cm, with a FRONT arrow): `~/borge-camera/borge-apriltag.pdf`. Print at 100 %, stick flat on top of borgE, arrow to its front. |
+| `livestate.py` | Shared live file (`~/borge/camera/live.json`): every USB tool writes borgE's last readings and its commands/replies there; `parkview.py` draws them. `BORGE_LIVE=off` turns it off. |
+| `maketag.py` | Print sheet for borgE's AprilTag (tag36h11 id 0, 4/5/6 cm, with a FRONT arrow): `~/borge/camera/borge-apriltag.pdf`. Print at 100 %, stick flat on top of borgE, arrow to its front. |
 | `parkview.py` | Parking view on http://127.0.0.1:8766/: the live picture with the tape box, the tracked robot, the planner's target, line-up point, path and believed heading drawn on it (OpenCV), borgE's sensor readings on the robot (eye and floor in inches: green clear, red near, yellow = ghost range 8 in or less; track arrows; head), and a panel on the right with which part of borgE's program is in charge (worked out from its readings), what the laptop tool is doing, and the last messages. Live while `usbguard.py` holds the port: it turns telemetry on. `/state` gives the tracked box as JSON. |
 | `autopark.py` | Parks borgE in a blue tape U by itself: reads the robot's place from `parkview.py`, learns its heading from each straight move, turns and backs in, every move through `step.py`. |
 | `parkvision.py` | Tape-box finder (three strips fitted as lines) and template tracker shared by the two above. |
@@ -65,7 +65,7 @@ machine-specific name has to be written into a file:
 | `BORGE_PORT` | `/dev/ttyUSB0` | step, usbguard |
 | `BORGE_CAMERA_DEVICE` | `/dev/video0` | camview |
 | `BORGE_CAMERA_MIC` | none (no sound) | camview (a PulseAudio source: `pactl list short sources`) |
-| `BORGE_CAMERA_DIR` | `~/borge-camera` | camview, step (session file) |
+| `BORGE_CAMERA_DIR` | `~/borge/camera` | camview, step (session file) |
 | `BORGE_CAMERA_URL` | `http://127.0.0.1:8765` | step, darkwatch, recwait |
 | `BORGE_DRIVE_BUDGET_MS` | `3000` | step |
 | `BORGE_NAV_STATE` | `$BORGE_CAMERA_DIR/nav-session.json` | step |
@@ -127,7 +127,7 @@ moment, the old template tracker, re-aimed at every sighting, carries on. `autop
 the heading straight from the tag, so it no longer needs a test move to learn it.
 
 ```bash
-python3 firmware/tools/maketag.py                       # print ~/borge-camera/borge-apriltag.pdf
+python3 firmware/tools/maketag.py                       # print ~/borge/camera/borge-apriltag.pdf
 python3 firmware/tools/parkview.py --tag-cm 5 --tag-height-cm H   # H = tag's height above the floor
 ```
 
@@ -156,7 +156,7 @@ probe move to learn which way the front points; drives to a line-up point
 the last stretch; squares up to within 4 degrees. It stops by itself if the
 tracker loses the robot, after 25 moves or 25 s of driving, or if the robot
 gets more than 330 px from the box. Each move is logged to
-`~/borge-camera/autopark-log.jsonl`.
+`~/borge/camera/autopark-log.jsonl`.
 
 Measured on borgE (2026-12-30, laptop webcam on the floor, robot on the USB
 cord): two runs from about 1.5 ft out. Run 1: 8 moves, 5.0 s of driving,

@@ -2,7 +2,7 @@
 tool holding the port is doing. Every tool that talks to borgE (through borge_link.Link, or by
 calling line() itself) writes it; parkview.py reads it and draws it.
 
-File: $BORGE_LIVE, default $BORGE_CAMERA_DIR/live.json (~/borge-camera/live.json).
+File: $BORGE_LIVE, default $BORGE_CAMERA_DIR/live.json (~/borge/camera/live.json).
 BORGE_LIVE=off turns it off (the tests do that). Never raises: a failure here must not stop a drive.
 """
 import json
@@ -21,7 +21,7 @@ def path():
         return None
     if p:
         return Path(p)
-    return Path(os.environ.get("BORGE_CAMERA_DIR", Path.home() / "borge-camera")) / "live.json"
+    return Path(os.environ.get("BORGE_CAMERA_DIR", Path.home() / "borge" / "camera")) / "live.json"
 
 
 def _load(p):

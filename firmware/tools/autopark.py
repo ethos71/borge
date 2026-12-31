@@ -12,7 +12,7 @@ Needs camview.py and parkview.py running (parkview tracking borgE), the robot on
 beside it (the underside switch is the stop). Every move goes through step.py, so its rules hold:
 <= 1000 ms per command, forward refused when a front sensor reads close, `stop` always sent.
 Stops by itself when: the tracker loses borgE, 25 moves, 25 s of driving, or borgE is further
-than FENCE_PX from the box. Log: $BORGE_CAMERA_DIR/autopark-log.jsonl (default ~/borge-camera).
+than FENCE_PX from the box. Log: $BORGE_CAMERA_DIR/autopark-log.jsonl (default ~/borge/camera).
 """
 import argparse, json, math, os, subprocess, sys, time, urllib.request
 from pathlib import Path
@@ -27,7 +27,7 @@ except ImportError:
     borge_link_live = None
 STEP = str(HERE / "step.py")
 SV = "http://127.0.0.1:" + os.environ.get("BORGE_PARKVIEW_PORT", "8766")
-CAMDIR = Path(os.environ.get("BORGE_CAMERA_DIR", Path.home() / "borge-camera"))
+CAMDIR = Path(os.environ.get("BORGE_CAMERA_DIR", Path.home() / "borge" / "camera"))
 LOG = str(CAMDIR / "autopark-log.jsonl")
 NAV_STATE = str(CAMDIR / "autopark-session.json")
 BORGE_PIC = CAMDIR / "autopark-borge.png"  # borgE as it looked at the end of the last good park

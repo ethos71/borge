@@ -31,7 +31,7 @@ means 160. Below about 122 the tracks only buzz.
 
 Settings: --port / $BORGE_PORT (default /dev/ttyUSB0); camera page
 --camera-url / $BORGE_CAMERA_URL; session file --state / $BORGE_NAV_STATE
-(default $BORGE_CAMERA_DIR/nav-session.json, i.e. ~/borge-camera/...).
+(default $BORGE_CAMERA_DIR/nav-session.json, i.e. ~/borge/camera/...).
 Prints one JSON object with what happened. Exit 0 = drove; 2 = refused;
 1 = error.
 """
